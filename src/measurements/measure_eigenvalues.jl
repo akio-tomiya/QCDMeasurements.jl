@@ -33,6 +33,7 @@ mutable struct Eigenvalue_measurement{Dim,TG,TD} <: AbstractMeasurement
         isDdagD=false,
         solver="Arpack"
     ) where {T}
+        _validate_eigenvalue_options(nev, which, solver)
         myrank = get_myrank(U)
         #=
         if U[1].mpi == false
@@ -131,10 +132,6 @@ end
 
 function measure(m::M, U::Vector{T}; additional_string="", maxiter=3000) where {M<:Eigenvalue_measurement,T<:AbstractGaugefields}
     Du = m.D(U)
-    Ds = construct_sparsematrix(Du)
-    if m.isDdagD
-        Ds = Ds' * Ds
-    end
     output = measure(m, Du; additional_string, maxiter, directflag=false)
     return output
 end
@@ -152,30 +149,8 @@ function measure(m::M, Du; additional_string="", maxiter=3000, directflag=true) 
     if m.isDdagD
         Ds = Ds' * Ds
     end
-    n, _ = size(Ds)
-
-    #=
-    e, v = eigen(Matrix(Ds))
-    fp = open("teststagg.txt", "w")
-    for ei in e
-        println(fp, "$(real(ei)) $(imag(ei))")
-    end
-    close(fp)
-    display(Ds)
-    error("DS")
-    =#
-    if m.solver == "Arpack"
-        vals, vectors = eigs(Ds, nev=m.nev, which=m.which, maxiter=maxiter)
-    elseif m.solver == "exact"
-        println("solving eigenvalue equations exactly...")
-        vals, vectors = eigen(Matrix(Ds))
-        vals = vals[1:m.nev]
-        vectors = vectors[:, 1:m.nev]
-        println("done.")
-    else
-        error("solver $(m.solver) is not supported")
-    end
-    #println_verbose_level2(m.verbose_print,"done...")
+    vals, vectors = _measurement_eigenpairs(Ds; nev=m.nev, which=m.which,
+        solver=m.solver, maxiter)
     measurestring = ""
 
     if m.printvalues
@@ -198,4 +173,74 @@ function measure(m::M, Du; additional_string="", maxiter=3000, directflag=true) 
     output = Measurement_output((vals, vectors), measurestring)
 
     return output
+end
+
+function _validate_eigenvalue_options(nev, which, solver)
+    nev isa Integer && nev > 0 || throw(ArgumentError("nev must be a positive integer"))
+    which in (:SM, :LM, :SR, :LR, :SI, :LI) || throw(ArgumentError(
+        "which must be :SM, :LM, :SR, :LR, :SI, or :LI"))
+    solver in ("Arpack", "exact") || throw(ArgumentError("unsupported eigenvalue solver: $solver"))
+    return nothing
+end
+
+# Apply the same selection to eigenvalues and columns of eigenvectors. Secondary
+# keys only resolve exact ties; a degenerate cutoff need not have a unique basis.
+function _eigenvalue_order(values, which)
+    component = which in (:SM, :LM) ? abs : which in (:SR, :LR) ? real : imag
+    return sortperm(values; by=z -> (component(z), real(z), imag(z)),
+        rev=which in (:LM, :LR, :LI))
+end
+
+function _measurement_eigenpairs(A; nev, which, solver, maxiter=3000)
+    _validate_eigenvalue_options(nev, which, solver)
+    n = LinearAlgebra.checksquare(A)
+    nev <= n || throw(ArgumentError("nev=$nev exceeds the matrix dimension $n"))
+    maxiter > 0 || throw(ArgumentError("maxiter must be positive"))
+    # ARPACK cannot return the whole spectrum (or n-1 values of a complex
+    # matrix). Use the exact path instead of silently reducing the request.
+    if solver == "exact" || nev >= n-1
+        values, vectors = eigen(Matrix(A))
+    else
+        result = try
+            if which == :SM
+                # Largest |1/lambda| targets smallest |lambda| of the ORIGINAL
+                # matrix. Asking for :SM after inversion would reverse this.
+                eigs(A; nev, which=:LM, sigma=zero(eltype(A)),
+                    ncv=min(n, max(20, 4nev)), maxiter)
+            else
+                eigs(A; nev, which, ncv=min(n, max(20, 4nev)), maxiter)
+            end
+        catch err
+            if which == :SM && (err isa SingularException || err isa ZeroPivotException)
+                # A zero eigenvalue makes the zero-shift factorization singular.
+                # Exact diagonalization preserves zero modes without displacing
+                # the target or silently dropping them.
+                @warn "Zero-shift factorization is singular; using exact diagonalization to retain zero modes."
+                nothing
+            else
+                rethrow()
+            end
+        end
+        if isnothing(result)
+            values, vectors = eigen(Matrix(A))
+        else
+            values, vectors, nconv = result[1:3]
+            nconv >= nev && length(values) >= nev || error(
+                "Arpack converged only $nconv eigenvalues; requested $nev")
+        end
+    end
+    order = _eigenvalue_order(values, which)[1:nev]
+    values, vectors = values[order], vectors[:, order]
+    all(isfinite, values) && all(isfinite, vectors) || error("Non-finite eigenpairs returned by $solver")
+    # A small Ritz residual alone cannot certify spectral completeness, but it
+    # must hold for every returned pair in the original (uninverted) problem.
+    scale = opnorm(A, Inf)
+    for (i, value) in enumerate(values)
+        v = view(vectors, :, i)
+        residual = norm(A*v - value*v)
+        bound = 1e-8 * max(scale + abs(value), eps(Float64)) * norm(v)
+        isfinite(residual) && norm(v) > 0 && residual <= bound || error(
+            "$solver eigenpair $i failed the true-residual check: $residual > $bound")
+    end
+    return values, vectors
 end

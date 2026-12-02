@@ -1,6 +1,6 @@
 # QCDMeasurements.jl
 
-Version 1.0.3 honors the clover coefficient and Wilson/Clover boundary conditions in eigenvalue measurements, including parameter-based construction; see [changes.md](changes.md).
+Version 1.0.3 fixes eigenvalue selection in Arpack and exact measurements and honors the clover coefficient and Wilson/Clover boundary conditions, including parameter-based construction; see [changes.md](changes.md).
 
 QCDMeasurements.jl calculates lattice-QCD observables from gauge
 configurations provided by

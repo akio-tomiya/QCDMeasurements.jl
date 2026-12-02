@@ -6,6 +6,44 @@ CurrentModule = QCDMeasurements
 
 Documentation for [QCDMeasurements](https://github.com/cometscome/QCDMeasurements.jl).
 
+## Eigenvalue selection
+
+`EigenvalueMeasurement(U; nev=10, which=:SM, solver="Arpack", ...)` returns
+`(values, vectors)` through `get_value(measure(m, U))`. Column `i` of `vectors`
+corresponds to `values[i]`. Both `"Arpack"` and `"exact"` honor the same choices:
+
+| `which` | Selection and return order |
+|:---|:---|
+| `:SM` | Smallest magnitude first |
+| `:LM` | Largest magnitude first |
+| `:SR` | Smallest real part first |
+| `:LR` | Largest real part first |
+| `:SI` | Smallest imaginary part first |
+| `:LI` | Largest imaginary part first |
+
+For `:SM`, Arpack uses inverse iteration with `sigma=0` and `which=:LM`
+internally: large eigenvalues of the inverse correspond to small eigenvalues
+of the original matrix. The Krylov subspace has `min(n, max(20, 4nev))` vectors.
+Other selections use ordinary iteration. `measure(m, U; maxiter=3000)` controls
+Arpack's iteration limit. Nonconvergence remains an error; incomplete results
+are not returned as a successful measurement.
+
+`nev` must lie between 1 and the matrix dimension `n`. Requests for `n-1` or
+`n` values use exact diagonalization rather than Arpack's count reduction.
+If zero-shift factorization is singular, a warning is emitted and exact
+diagonalization retains the zero modes. These fallback paths require a dense
+matrix and a full eigendecomposition, so memory and runtime can increase.
+Returned eigenpairs must be finite and satisfy
+`norm(A*v - lambda*v) <= 1e-8 * max(opnorm(A, Inf) + abs(lambda), eps(Float64)) * norm(v)`.
+This residual check does not prove that an iterative solve found every
+eigenvalue in the requested spectral region. At a degenerate selection
+boundary, more than one valid choice of eigenvectors may exist.
+
+With `isDdagD=true`, the selection and checks apply to `D' * D`.
+Explicit matrices, Arpack solves and exact diagonalization run on the host;
+GPU and MPI fields are transferred through the collective LDO matrix builder.
+All ranks must call the measurement together and receive the global result.
+
 ## Wilson-clover eigenvalue parameters
 
 Set `cSW` directly in `EigenvalueMeasurement(U; fermiontype="WilsonClover",
