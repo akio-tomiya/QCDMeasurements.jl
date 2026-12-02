@@ -24,6 +24,7 @@ mutable struct Eigenvalue_measurement{Dim,TG,TD} <: AbstractMeasurement
         Nf=2,
         κ=1,
         r=1,
+        cSW=1.5612,
         L5=2,
         M=-1,
         eps_CG=1e-14,
@@ -64,6 +65,8 @@ mutable struct Eigenvalue_measurement{Dim,TG,TD} <: AbstractMeasurement
             r,
             L5,
             M,
+            cSW=cSW,
+            boundarycondition=boundarycondition,
         )
 
         params["eps_CG"] = eps_CG

@@ -1,7 +1,15 @@
 # Changes
 
+## 1.0.3 — 2026-12-02
+
+- Accept `cSW` in `EigenvalueMeasurement` and forward it to the Wilson-clover operator. Preserve the default `1.5612`.
+- Restore `EigenvalueParameters` construction for Wilson and Wilson-clover measurements, including dictionary-based configuration.
+- Initialize Wilson/Clover fermion fields with the requested `BoundaryCondition`, matching the Dirac operator.
+- Add clover-coefficient and boundary-condition regressions shared by CPU, GPU, MPI, and GPU+MPI validation.
+
 ## Previous release highlights
 
+- **1.0.2:** Wilson/Clover pion and meson boundary propagation, including zero-phase hopping walls on CPU, GPU, MPI, and GPU+MPI through JACC.
 - **1.0.1:** Four-dimensional topological and action density APIs with JACC
   CPU/GPU and MPI support.
 

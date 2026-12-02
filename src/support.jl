@@ -21,5 +21,5 @@ supported_fermions(::Type{<:Domainwall_residual_mass_measurement}) =
     (:Domainwall,)
 supported_fermions(::Type{<:Chiral_condensate_measurement}) =
     (:Wilson, :Staggered)
-supported_fermions(::Type{<:Eigenvalue_measurement}) = (:Wilson,)
+supported_fermions(::Type{<:Eigenvalue_measurement}) = (:Wilson, :WilsonClover)
 supported_fermions(::Type{<:MdagMspectrum_measurement}) = (:Wilson,)

@@ -9,6 +9,8 @@ using Test
 @testset "QCDMeasurements.jl" begin
     include("dependency_compatibility.jl")
     include("public_api.jl")
+    include("eigenvalue_clover.jl")
+    EigenvalueCloverTests.run(process_grid=(1, 1, 1, MPI.Comm_size(MPI.COMM_WORLD)))
     include("basic_measurements.jl")
     include("gauge_density.jl")
     include("gauge_density_backends.jl")
