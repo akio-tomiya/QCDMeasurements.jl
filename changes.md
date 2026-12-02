@@ -1,11 +1,12 @@
 # Changes
 
-## 1.0.3 — 2026-12-02
+## 1.0.3 — 2026-12-03
 
 - Target smallest-magnitude eigenvalues with zero-shift inverse iteration and a larger Krylov subspace in Arpack measurements.
 - Honor `which` in exact measurements and reorder eigenvector columns with their selected eigenvalues for both solvers.
 - Validate requested counts, convergence counts, finite eigenpairs, and residuals in the original matrix problem; retain errors on Arpack nonconvergence.
 - Use exact diagonalization for requests too large for Arpack and for singular zero-shift factorizations, preserving requested counts and zero modes.
+- Stop dense eigensolves above `max_dense_dimension=4096` before conversion, including automatic fallbacks; explain the memory/time risk and the explicit `allow_large_dense=true` override through keyword, parameter-object, and dictionary configuration.
 - Construct the sparse Dirac matrix only once per gauge-field measurement.
 - Add analytic-spectrum, selection, zero-mode, near-full-spectrum, and Wilson/normal-operator regressions for CPU, GPU, MPI, and GPU+MPI validation.
 - Accept `cSW` in `EigenvalueMeasurement` and forward it to the Wilson-clover operator. Preserve the default `1.5612`.

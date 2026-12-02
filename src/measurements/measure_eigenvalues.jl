@@ -10,6 +10,8 @@ mutable struct Eigenvalue_measurement{Dim,TG,TD} <: AbstractMeasurement
     which::Symbol
     isDdagD::Bool
     solver::String
+    allow_large_dense::Bool
+    max_dense_dimension::Int
 
 
     function Eigenvalue_measurement(
@@ -31,9 +33,12 @@ mutable struct Eigenvalue_measurement{Dim,TG,TD} <: AbstractMeasurement
         MaxCGstep=3000,
         BoundaryCondition=nothing,
         isDdagD=false,
-        solver="Arpack"
+        solver="Arpack",
+        allow_large_dense::Bool=false,
+        max_dense_dimension=4096
     ) where {T}
         _validate_eigenvalue_options(nev, which, solver)
+        _validate_dense_limit(max_dense_dimension)
         myrank = get_myrank(U)
         #=
         if U[1].mpi == false
@@ -93,7 +98,7 @@ mutable struct Eigenvalue_measurement{Dim,TG,TD} <: AbstractMeasurement
         return new{Dim,T,TD}(filename, _temporary_gaugefields,
             Dim, verbose_print, printvalues,
             D,
-            nev, which, isDdagD, solver)
+            nev, which, isDdagD, solver, allow_large_dense, max_dense_dimension)
 
     end
 end
@@ -123,6 +128,8 @@ function Eigenvalue_measurement(
         isDdagD=params.isDdagD,
         BoundaryCondition=params.BoundaryCondition,
         solver=params.solver,
+        allow_large_dense=params.allow_large_dense,
+        max_dense_dimension=params.max_dense_dimension,
         params_tuple...
     )
     return method
@@ -145,12 +152,23 @@ function measure(m::M, Du; additional_string="", maxiter=3000, directflag=true) 
     if m.isDdagD && directflag
         error("Input is a Dirac operator. then isDdagD should be false.")
     end
+    # Reject known dense requests before the collective sparse construction.
+    # All ranks use the same global dimension and must pass identical options.
+    n = LinearAlgebra.checksquare(Du)
+    _validate_eigenvalue_options(m.nev, m.which, m.solver)
+    _validate_dense_limit(m.max_dense_dimension)
+    m.nev <= n || throw(ArgumentError("nev=$(m.nev) exceeds the matrix dimension $n"))
+    reason = _requested_dense_reason(m.solver, m.nev, n)
+    if !isnothing(reason)
+        _check_dense_eigenproblem(n, reason; m.allow_large_dense, m.max_dense_dimension)
+    end
     Ds = construct_sparsematrix(Du)
     if m.isDdagD
         Ds = Ds' * Ds
     end
     vals, vectors = _measurement_eigenpairs(Ds; nev=m.nev, which=m.which,
-        solver=m.solver, maxiter)
+        solver=m.solver, maxiter, allow_large_dense=m.allow_large_dense,
+        max_dense_dimension=m.max_dense_dimension)
     measurestring = ""
 
     if m.printvalues
@@ -191,15 +209,51 @@ function _eigenvalue_order(values, which)
         rev=which in (:LM, :LR, :LI))
 end
 
-function _measurement_eigenpairs(A; nev, which, solver, maxiter=3000)
+function _validate_dense_limit(limit)
+    limit isa Integer && !(limit isa Bool) && 0 < limit <= typemax(Int) ||
+        throw(ArgumentError("max_dense_dimension must be a positive integer representable as Int"))
+    return nothing
+end
+
+_requested_dense_reason(solver, nev, n) = solver == "exact" ?
+    "solver=\"exact\" requests full dense diagonalization" :
+    nev >= n-1 ? "nev=$nev requires a near-full or full spectrum of dimension $n" : nothing
+
+function _check_dense_eigenproblem(n, reason; allow_large_dense::Bool=false,
+    max_dense_dimension=4096)
+    _validate_dense_limit(max_dense_dimension)
+    if n > max_dense_dimension && !allow_large_dense
+        # BigInt avoids overflow even for dimensions of virtual matrices.
+        gib = Float64(big(n)^2 * sizeof(ComplexF64) / big(2)^30)
+        throw(ArgumentError("Dense diagonalization stopped: $reason. " *
+            "Matrix dimension $n exceeds max_dense_dimension=$max_dense_dimension. " *
+            "One ComplexF64 dense matrix alone would require $gib GiB per MPI rank; " *
+            "eigenvectors and workspace require additional memory, and dense diagonalization " *
+            "can take substantial time. To permit conversion to a dense matrix and solve, " *
+            "set allow_large_dense=true in EigenvalueMeasurement or EigenvalueParameters " *
+            "(or \"allow_large_dense\" => true in dictionary configuration). " *
+            "This bypasses the size guard only; sufficient memory is still required."))
+    end
+    return nothing
+end
+
+function _dense_eigenpairs(A, reason; allow_large_dense, max_dense_dimension)
+    _check_dense_eigenproblem(size(A, 1), reason; allow_large_dense, max_dense_dimension)
+    return eigen(Matrix(A))
+end
+
+function _measurement_eigenpairs(A; nev, which, solver, maxiter=3000,
+    allow_large_dense::Bool=false, max_dense_dimension=4096)
     _validate_eigenvalue_options(nev, which, solver)
+    _validate_dense_limit(max_dense_dimension)
     n = LinearAlgebra.checksquare(A)
     nev <= n || throw(ArgumentError("nev=$nev exceeds the matrix dimension $n"))
     maxiter > 0 || throw(ArgumentError("maxiter must be positive"))
     # ARPACK cannot return the whole spectrum (or n-1 values of a complex
     # matrix). Use the exact path instead of silently reducing the request.
-    if solver == "exact" || nev >= n-1
-        values, vectors = eigen(Matrix(A))
+    reason = _requested_dense_reason(solver, nev, n)
+    if !isnothing(reason)
+        values, vectors = _dense_eigenpairs(A, reason; allow_large_dense, max_dense_dimension)
     else
         result = try
             if which == :SM
@@ -215,6 +269,8 @@ function _measurement_eigenpairs(A; nev, which, solver, maxiter=3000)
                 # A zero eigenvalue makes the zero-shift factorization singular.
                 # Exact diagonalization preserves zero modes without displacing
                 # the target or silently dropping them.
+                _check_dense_eigenproblem(n, "zero-shift factorization is singular; retaining zero modes requires the dense fallback";
+                    allow_large_dense, max_dense_dimension)
                 @warn "Zero-shift factorization is singular; using exact diagonalization to retain zero modes."
                 nothing
             else
@@ -222,7 +278,8 @@ function _measurement_eigenpairs(A; nev, which, solver, maxiter=3000)
             end
         end
         if isnothing(result)
-            values, vectors = eigen(Matrix(A))
+            values, vectors = _dense_eigenpairs(A, "zero-shift factorization is singular";
+                allow_large_dense, max_dense_dimension)
         else
             values, vectors, nconv = result[1:3]
             nconv >= nev && length(values) >= nev || error(

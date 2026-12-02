@@ -1,6 +1,6 @@
 # QCDMeasurements.jl
 
-Version 1.0.3 fixes eigenvalue selection in Arpack and exact measurements and honors the clover coefficient and Wilson/Clover boundary conditions, including parameter-based construction; see [changes.md](changes.md).
+Version 1.0.3 fixes eigenvalue selection, guards large dense eigensolves with an explicit opt-in, and honors the clover coefficient and Wilson/Clover boundary conditions, including parameter-based construction; see [changes.md](changes.md).
 
 QCDMeasurements.jl calculates lattice-QCD observables from gauge
 configurations provided by
@@ -140,6 +140,16 @@ the Dirac operator. Plain Wilson accepts the shared parameter structure and
 ignores its clover coefficient. Wilson-clover requires the LatticeMatrices
 backend. Computing explicit eigenvalues from v1 fields also requires the
 sparse-matrix correction in LatticeDiracOperators 1.1.9 or later.
+
+Dense eigenvalue solves stop with an explanatory error when the global matrix
+dimension exceeds `max_dense_dimension=4096`. This applies to `solver="exact"`
+and automatic dense fallbacks. Set `allow_large_dense=true` in
+`EigenvalueMeasurement` or `EigenvalueParameters` (or `"allow_large_dense" => true`
+in a configuration dictionary) to permit dense conversion and solving above
+the limit. Eigenvectors and workspace require additional memory beyond the
+dense matrix itself, and each MPI rank needs the full host allocation.
+See the [eigenvalue documentation](docs/src/index.md#dense-eigensolver-size-limit)
+for configuration examples and the scope of the guard.
 
 ## Gauge observables
 

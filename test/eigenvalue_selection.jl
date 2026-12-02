@@ -1,5 +1,5 @@
 module EigenvalueSelectionTests
-using Test, LinearAlgebra, QCDMeasurements
+using Test, LinearAlgebra, SparseArrays, QCDMeasurements
 const QM = QCDMeasurements
 
 @testset "Eigenvalue selection and paired vectors" begin
@@ -49,5 +49,66 @@ const QM = QCDMeasurements
     @test_throws ArgumentError QM._measurement_eigenpairs(A; nev=3, which=:SM, solver="Arpack", maxiter=0)
     @test_throws QM.Arpack.XYAUPD_Exception QM._measurement_eigenpairs(
         Diagonal(ComplexF64.(1:100)); nev=2, which=:LM, solver="Arpack", maxiter=1)
+end
+
+# Detect conversion attempts without allocating a dense matrix at the limit.
+struct DenseConversionProbe <: AbstractMatrix{ComplexF64}
+    n::Int
+end
+Base.size(A::DenseConversionProbe) = (A.n, A.n)
+Base.Matrix(::DenseConversionProbe) = error("dense conversion reached")
+
+@testset "Dense eigensolver size guard" begin
+    large = spzeros(ComplexF64, 4097, 4097)
+    for (solver, nev, reason) in (("exact", 2, "solver=\"exact\""),
+        ("Arpack", 4096, "near-full or full spectrum"))
+        err = try
+            QM._measurement_eigenpairs(large; nev, which=:SM, solver)
+        catch e
+            e
+        end
+        @test err isa ArgumentError
+        message = sprint(showerror, err)
+        for text in (reason, "4097", "max_dense_dimension=4096", "GiB per MPI rank",
+            "allow_large_dense=true", "conversion to a dense matrix")
+            @test occursin(text, message)
+        end
+    end
+    # The boundary is inclusive, and opt-in bypasses only the size guard.
+    @test_throws "dense conversion reached" QM._measurement_eigenpairs(
+        DenseConversionProbe(4096); nev=2, which=:SM, solver="exact")
+    @test_throws "dense conversion reached" QM._measurement_eigenpairs(
+        DenseConversionProbe(4097); nev=2, which=:SM, solver="exact", allow_large_dense=true)
+    @test_throws ArgumentError QM._measurement_eigenpairs(
+        DenseConversionProbe(typemax(Int)); nev=2, which=:SM, solver="exact")
+
+    A = Matrix(Diagonal(ComplexF64.(1:12)))
+    for (solver, nev) in (("exact", 3), ("Arpack", 11), ("Arpack", 12))
+        @test_throws ArgumentError QM._measurement_eigenpairs(A; nev, which=:SM,
+            solver, max_dense_dimension=8)
+        values, vectors = QM._measurement_eigenpairs(A; nev, which=:SM,
+            solver, max_dense_dimension=8, allow_large_dense=true)
+        @test values ≈ collect(1:nev)
+        @test A*vectors ≈ vectors*Diagonal(values)
+    end
+    for singular in (Matrix(Diagonal(ComplexF64.(0:11))), spdiagm(0 => ComplexF64.(0:11)))
+        @test_throws "zero-shift factorization is singular" QM._measurement_eigenpairs(
+            singular; nev=3, which=:SM, solver="Arpack", max_dense_dimension=8)
+        values, vectors = @test_logs (:warn, r"Zero-shift factorization is singular") begin
+            QM._measurement_eigenpairs(singular; nev=3, which=:SM, solver="Arpack",
+                max_dense_dimension=8, allow_large_dense=true)
+        end
+        @test values == ComplexF64[0,1,2]
+        @test singular*vectors == vectors*Diagonal(values)
+    end
+    # A small dense limit must not reject a sparse iterative request.
+    values, vectors = QM._measurement_eigenpairs(A; nev=3, which=:SM,
+        solver="Arpack", max_dense_dimension=1)
+    @test values ≈ ComplexF64[1,2,3]
+    @test A*vectors ≈ vectors*Diagonal(values)
+    for limit in (0, -1, 1.5, true)
+        @test_throws ArgumentError QM._measurement_eigenpairs(A; nev=3, which=:SM,
+            solver="exact", max_dense_dimension=limit, allow_large_dense=true)
+    end
 end
 end

@@ -30,8 +30,9 @@ are not returned as a successful measurement.
 
 `nev` must lie between 1 and the matrix dimension `n`. Requests for `n-1` or
 `n` values use exact diagonalization rather than Arpack's count reduction.
-If zero-shift factorization is singular, a warning is emitted and exact
-diagonalization retains the zero modes. These fallback paths require a dense
+If zero-shift factorization is singular, exact diagonalization retains the
+zero modes, provided the dense size guard below allows it. A warning is
+emitted when this fallback proceeds. These fallback paths require a dense
 matrix and a full eigendecomposition, so memory and runtime can increase.
 Returned eigenpairs must be finite and satisfy
 `norm(A*v - lambda*v) <= 1e-8 * max(opnorm(A, Inf) + abs(lambda), eps(Float64)) * norm(v)`.
@@ -43,6 +44,43 @@ With `isDdagD=true`, the selection and checks apply to `D' * D`.
 Explicit matrices, Arpack solves and exact diagonalization run on the host;
 GPU and MPI fields are transferred through the collective LDO matrix builder.
 All ranks must call the measurement together and receive the global result.
+
+### Dense eigensolver size limit
+
+By default, a dense solve is refused when the global matrix dimension exceeds
+`max_dense_dimension=4096`. The limit applies to all three dense paths:
+`solver="exact"`, requests for `n-1` or `n` eigenvalues, and the singular
+zero-shift fallback. Known dense requests are checked before constructing
+the sparse Dirac matrix; a singular fallback is checked after factorization
+fails but before any dense conversion. The error explains the reason, the
+dimension and limit, a ComplexF64 matrix memory estimate, and how to opt in.
+
+For SU(3) Wilson fields the dimension is `12 * prod(lattice_dimensions)`.
+A 4096-by-4096 ComplexF64 matrix occupies 256 MiB; the eigenvectors and solver
+workspace require additional allocations. Dense storage grows quadratically
+and diagonalization takes roughly cubic work. The limit is a policy threshold,
+not a prediction of available memory or a guarantee that smaller solves fit.
+Each MPI rank holds the complete host matrix and eigensolver allocations.
+Use identical options on every rank.
+
+To explicitly permit a larger dense solve:
+
+```julia
+m = EigenvalueMeasurement(U; κ=0.12, solver="exact", allow_large_dense=true)
+values, vectors = get_value(measure(m, U))
+```
+
+The same options are accepted by `EigenvalueParameters` and configuration
+dictionaries (`"allow_large_dense" => true`, `"max_dense_dimension" => 2048`).
+`max_dense_dimension` must be a positive integer and can be lowered or raised
+to suit the workload. `allow_large_dense=true` bypasses only this size guard;
+it does not suppress allocation failures, invalid options, nonconvergence,
+or eigenpair validation errors. Keep it `false` for the default protection.
+
+The guard does not limit the existing sparse matrix construction or the
+sparse factorization used by Arpack shift-invert. Factorization fill-in can
+still consume substantial memory and time even without dense conversion.
+It also does not turn these eigensolvers into distributed-memory solvers.
 
 ## Wilson-clover eigenvalue parameters
 

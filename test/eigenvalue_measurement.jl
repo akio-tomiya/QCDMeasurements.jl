@@ -68,6 +68,56 @@ function run(; v1=false, process_grid=(1,1,1,1))
         normal = EigenvalueMeasurement(U; κ=0.12, isDdagD=true, verbose_level=0)
         @test_throws ErrorException measure(normal,normal.D(U))
     end
+    @testset "Dense guard through public configuration paths" begin
+        n = size(dense, 1)
+        for limit in (0, -1, 1.5, true)
+            @test_throws ArgumentError EigenvalueMeasurement(U; max_dense_dimension=limit)
+        end
+        @test EigenvalueParameters().max_dense_dimension == 4096
+        @test !EigenvalueParameters().allow_large_dense
+        for allow in (false, true)
+            # Imaginary-part selection avoids conjugate magnitude ties at
+            # the cutoff while comparing all three opt-in configuration paths.
+            kw = EigenvalueMeasurement(U; κ=0.12, solver="exact", nev=3, which=:SI,
+                max_dense_dimension=n-1, allow_large_dense=allow, verbose_level=0)
+            params = EigenvalueParameters(solver="exact", nev=3, which=:SI,
+                fermion_parameters=QCDMeasurements.Wilson_parameters(hop=0.12),
+                max_dense_dimension=n-1, allow_large_dense=allow,
+                verbose_level=0, printvalues=false)
+            configured = EigenvalueMeasurement(U, params, nothing)
+            dictionary = prepare_measurement(U, Dict(
+                "methodname" => "Eigenvalue", "hop" => 0.12, "solver" => "exact",
+                "nev" => 3, "which" => :SI, "max_dense_dimension" => n-1, "allow_large_dense" => allow,
+                "verbose_level" => 0, "printvalues" => false))
+            for (route, m) in enumerate((kw, configured, dictionary))
+                @test m.allow_large_dense == allow
+                @test m.max_dense_dimension == n-1
+                if allow
+                    values, vectors = get_value(measure(m, U))
+                    @test values ≈ sort(eigvals(dense); by=imag)[1:3] atol=1e-9
+                    @test dense*vectors ≈ vectors*Diagonal(values) atol=1e-9
+                    snapshots["dense-opt-in/$route/values"] = values
+                    for i in 1:3
+                        v = vectors[:, i]
+                        v ./= norm(v)
+                        v .*= conj(v[argmax(abs.(v))])/abs(v[argmax(abs.(v))])
+                        snapshots["dense-opt-in/$route/vector$i"] = v
+                    end
+                else
+                    @test_throws "allow_large_dense=true" measure(m, U)
+                    @test_throws "allow_large_dense=true" measure(m, m.D(U))
+                    # This input has a size but no LDO sparse builder: the
+                    # size error must occur before attempting construction.
+                    @test_throws "allow_large_dense=true" measure(m, Diagonal(zeros(n)))
+                end
+            end
+        end
+        for normal in (false, true)
+            m = EigenvalueMeasurement(U; κ=0.12, nev=n-1, isDdagD=normal,
+                max_dense_dimension=n-1, verbose_level=0)
+            @test_throws "near-full or full spectrum" measure(m, U)
+        end
+    end
     return snapshots
 end
 end
