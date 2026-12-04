@@ -70,14 +70,16 @@ function run(; v1=false, process_grid=(1,1,1,1))
     end
     @testset "Dense guard through public configuration paths" begin
         n = size(dense, 1)
+        exact = eigvals(dense)
+        expected_imaginary = sort(imag.(exact))[1:3]
         for limit in (0, -1, 1.5, true)
             @test_throws ArgumentError EigenvalueMeasurement(U; max_dense_dimension=limit)
         end
         @test EigenvalueParameters().max_dense_dimension == 4096
         @test !EigenvalueParameters().allow_large_dense
         for allow in (false, true)
-            # Imaginary-part selection avoids conjugate magnitude ties at
-            # the cutoff while comparing all three opt-in configuration paths.
+            # Imaginary parts can tie within roundoff, including at the cutoff.
+            # Check the selection metric and each eigenpair independently.
             kw = EigenvalueMeasurement(U; κ=0.12, solver="exact", nev=3, which=:SI,
                 max_dense_dimension=n-1, allow_large_dense=allow, verbose_level=0)
             params = EigenvalueParameters(solver="exact", nev=3, which=:SI,
@@ -94,15 +96,23 @@ function run(; v1=false, process_grid=(1,1,1,1))
                 @test m.max_dense_dimension == n-1
                 if allow
                     values, vectors = get_value(measure(m, U))
-                    @test values ≈ sort(eigvals(dense); by=imag)[1:3] atol=1e-9
+                    @test length(values) == 3
+                    @test size(vectors) == (n, 3)
+                    @test imag.(values) ≈ expected_imaginary atol=1e-9 rtol=0
                     @test dense*vectors ≈ vectors*Diagonal(values) atol=1e-9
                     snapshots["dense-opt-in/$route/values"] = values
+                    matched = Int[]
                     for i in 1:3
+                        index = argmin(abs.(exact .- values[i]))
+                        push!(matched, index)
+                        @test abs(exact[index] - values[i]) < 1e-9
                         v = vectors[:, i]
+                        @test norm(dense*v - values[i]*v)/norm(v) < 1e-9
                         v ./= norm(v)
                         v .*= conj(v[argmax(abs.(v))])/abs(v[argmax(abs.(v))])
                         snapshots["dense-opt-in/$route/vector$i"] = v
                     end
+                    @test length(unique(matched)) == 3
                 else
                     @test_throws "allow_large_dense=true" measure(m, U)
                     @test_throws "allow_large_dense=true" measure(m, m.D(U))
