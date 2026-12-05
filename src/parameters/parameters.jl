@@ -274,6 +274,8 @@ Base.@kwdef mutable struct Eigenvalue_parameters <: Measurement_parameters
     nev::Int64 = 10 #num. of eigenvalues
     which::Symbol = :SM # :SM smallest magnitude
     isDdagD::Bool = false #measure DdagD
+    allow_large_dense::Bool = false
+    max_dense_dimension::Int = 4096
     BoundaryCondition = [1, 1, 1, -1]
     solver = "Arpack"
 end

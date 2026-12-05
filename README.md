@@ -1,6 +1,6 @@
 # QCDMeasurements.jl
 
-Version 1.0.2 fixes Wilson/Clover pion and meson boundary propagation and supports zero-phase hopping walls on CPU, GPU, MPI, and MPI+GPU through JACC; see [changes.md](changes.md).
+Version 1.0.3 fixes eigenvalue selection, guards large dense eigensolves with an explicit opt-in, and honors the clover coefficient and Wilson/Clover boundary conditions, including parameter-based construction; see [changes.md](changes.md).
 
 QCDMeasurements.jl calculates lattice-QCD observables from gauge
 configurations provided by
@@ -97,7 +97,8 @@ formulations covered by the v1 validation contract.
 | `PCACMassMeasurement` | Wilson, Wilson-clover |
 | `DomainWallResidualMassMeasurement` | Shamir domain-wall |
 | `ChiralCondensateMeasurement` | Wilson, staggered |
-| `EigenvalueMeasurement`, `MdagMSpectrumMeasurement` | Wilson |
+| `EigenvalueMeasurement` | Wilson, Wilson-clover |
+| `MdagMSpectrumMeasurement` | Wilson |
 | `PlaquetteMeasurement` | — (no fermion operator is used) |
 | `PolyakovMeasurement` | — (no fermion operator is used) |
 | `EnergyDensityMeasurement` | — (no fermion operator is used) |
@@ -124,6 +125,31 @@ returns `PP`, `J5qP`, and the timeslice estimator
 `m_res(t) = J5qP(t)/PP(t)`. The legacy `PionCorrelatorMeasurement` remains a
 Wilson/Wilson-clover/staggered API; domain-wall physics is exposed through the
 dedicated typed measurement instead.
+
+### Clover coefficients in eigenvalue measurements
+
+`EigenvalueMeasurement(U; fermiontype="WilsonClover", κ=0.12, cSW=1.0)`
+uses the requested clover coefficient; omitting `cSW` preserves the default
+`1.5612`. For `EigenvalueParameters`, set
+`QCDMeasurements.Wilson_parameters(hop=0.12, Clover_coefficient=1.0)` as
+`fermion_parameters`. Dictionary configuration accepts `"cSW"` for
+`"Dirac_operator" => "WilsonClover"`.
+
+`BoundaryCondition` is passed to both the Wilson/Clover fermion field and
+the Dirac operator. Plain Wilson accepts the shared parameter structure and
+ignores its clover coefficient. Wilson-clover requires the LatticeMatrices
+backend. Computing explicit eigenvalues from v1 fields also requires the
+sparse-matrix correction in LatticeDiracOperators 1.1.9 or later.
+
+Dense eigenvalue solves stop with an explanatory error when the global matrix
+dimension exceeds `max_dense_dimension=4096`. This applies to `solver="exact"`
+and automatic dense fallbacks. Set `allow_large_dense=true` in
+`EigenvalueMeasurement` or `EigenvalueParameters` (or `"allow_large_dense" => true`
+in a configuration dictionary) to permit dense conversion and solving above
+the limit. Eigenvectors and workspace require additional memory beyond the
+dense matrix itself, and each MPI rank needs the full host allocation.
+See the [eigenvalue documentation](docs/src/index.md#dense-eigensolver-size-limit)
+for configuration examples and the scope of the guard.
 
 ## Gauge observables
 
